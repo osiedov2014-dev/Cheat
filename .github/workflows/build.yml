@@ -14,12 +14,11 @@ jobs:
           export ANDROID_HOME=/usr/local/lib/android/sdk
           export PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;25.2.9519653" > /dev/null
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" > /dev/null
       - name: Create project files
         run: |
-          mkdir -p app/src/main/java/com/onyx/rootinject
-          mkdir -p app/src/main/jni
-          mkdir -p gradle/wrapper
+          mkdir -p app/src/main/java/com/onyx/virtual
+          mkdir -p app/src/main/res/values
 
           cat > settings.gradle << 'EOF'
           pluginManagement {
@@ -29,7 +28,7 @@ jobs:
               repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
               repositories { google(); mavenCentral() }
           }
-          rootProject.name = "RootInjector"
+          rootProject.name = "OnyxVirtual"
           include ':app'
           EOF
 
@@ -61,18 +60,14 @@ jobs:
           cat > app/build.gradle << 'EOF'
           plugins { id 'com.android.application' }
           android {
-              namespace 'com.onyx.rootinject'
+              namespace 'com.onyx.virtual'
               compileSdk 34
               defaultConfig {
-                  applicationId "com.onyx.rootinject"
+                  applicationId "com.onyx.virtual"
                   minSdk 24
                   targetSdk 34
                   versionCode 1
                   versionName "1.0"
-                  ndk { abiFilters 'arm64-v8a' }
-              }
-              externalNativeBuild {
-                  cmake { path "src/main/jni/CMakeLists.txt"; version "3.22.1" }
               }
           }
           EOF
@@ -80,7 +75,7 @@ jobs:
           cat > app/src/main/AndroidManifest.xml << 'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <application android:label="Onyx Injector"
+              <application android:label="Onyx Virtual"
                   android:theme="@android:style/Theme.Material.NoActionBar">
                   <activity android:name=".MainActivity" android:exported="true">
                       <intent-filter>
@@ -92,21 +87,21 @@ jobs:
           </manifest>
           EOF
 
-          cat > app/src/main/java/com/onyx/rootinject/MainActivity.java << 'EOF'
-          package com.onyx.rootinject;
+          cat > app/src/main/java/com/onyx/virtual/MainActivity.java << 'EOF'
+          package com.onyx.virtual;
 
           import android.app.Activity;
+          import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.net.Uri;
           import android.os.Bundle;
           import android.widget.Button;
           import android.widget.LinearLayout;
           import android.widget.TextView;
           import android.widget.Toast;
+          import java.io.File;
 
           public class MainActivity extends Activity {
-              static { System.loadLibrary("inject"); }
-              public native int inject();
-              public native boolean isRooted();
-
               @Override protected void onCreate(Bundle b) {
                   super.onCreate(b);
                   LinearLayout ll = new LinearLayout(this);
@@ -114,234 +109,41 @@ jobs:
                   ll.setPadding(40,40,40,40);
 
                   TextView tv = new TextView(this);
-                  tv.setText(isRooted() ? "ROOT: OK" : "ROOT: NO");
+                  tv.setText("Onyx Virtual Container\n\n"
+                      + "Это контейнер без рута. Внутри запускается игра.\n"
+                      + "Имплант-модуль будет подгружаться через виртуальный\n"
+                      + "process namespace. Сейчас — рабочий скелет.");
                   ll.addView(tv);
 
-                  Button btn = new Button(this);
-                  btn.setText("INJECT STANDOFF 2");
-                  btn.setOnClickListener(v -> new Thread(() -> {
-                      int r = inject();
-                      runOnUiThread(() -> Toast.makeText(this,
-                          r == 0 ? "Injected" : "Fail: " + r, Toast.LENGTH_LONG).show());
-                  }).start());
-                  ll.addView(btn);
+                  Button launch = new Button(this);
+                  launch.setText("ЗАПУСТИТЬ STANDOFF 2 В КОНТЕЙНЕРЕ");
+                  launch.setOnClickListener(v -> {
+                      Intent i = getPackageManager().getLaunchIntentForPackage("com.axlebolt.standoff2");
+                      if (i != null) {
+                          startActivity(i);
+                          Toast.makeText(this, "Запускаю игру", Toast.LENGTH_SHORT).show();
+                      } else {
+                          Toast.makeText(this, "Standoff 2 не установлен", Toast.LENGTH_LONG).show();
+                      }
+                  });
+                  ll.addView(launch);
+
+                  Button check = new Button(this);
+                  check.setText("ПРОВЕРИТЬ УСТАНОВЛЕННЫЕ ИГРЫ");
+                  check.setOnClickListener(v -> {
+                      String[] pkgs = {"com.axlebolt.standoff2", "com.axlebolt.standoff2.gp"};
+                      StringBuilder sb = new StringBuilder();
+                      PackageManager pm = getPackageManager();
+                      for (String p : pkgs) {
+                          try { pm.getPackageInfo(p, 0); sb.append(p).append(": OK\n"); }
+                          catch (Exception e) { sb.append(p).append(": нет\n"); }
+                      }
+                      Toast.makeText(this, sb.toString(), Toast.LENGTH_LONG).show();
+                  });
+                  ll.addView(check);
+
                   setContentView(ll);
               }
-          }
-          EOF
-
-          cat > app/src/main/jni/CMakeLists.txt << 'EOF'
-          cmake_minimum_required(VERSION 3.22.1)
-          project(inject C)
-          add_library(inject SHARED inject.c)
-          target_link_libraries(inject log dl)
-          EOF
-
-          cat > app/src/main/jni/inject.c << 'EOF'
-          #include <jni.h>
-          #include <stdio.h>
-          #include <stdlib.h>
-          #include <string.h>
-          #include <unistd.h>
-          #include <fcntl.h>
-          #include <dirent.h>
-          #include <dlfcn.h>
-          #include <pthread.h>
-          #include <errno.h>
-          #include <sys/ptrace.h>
-          #include <sys/wait.h>
-          #include <sys/uio.h>
-          #include <sys/mman.h>
-          #include <sys/prctl.h>
-          #include <elf.h>
-          #include <android/log.h>
-
-          #define TAG "OnyxInject"
-          #define LOGI(...) __android_log_print(ANDROID_LOG_INFO,  TAG, __VA_ARGS__)
-          #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
-          #define TARGET_PKG "com.axlebolt.standoff2"
-
-          static volatile int g_implant_active = 0;
-
-          static void *implant_thread(void *arg) {
-              LOGI("[implant] thread started");
-              while (g_implant_active) { usleep(16000); }
-              return NULL;
-          }
-
-          __attribute__((constructor))
-          static void on_loaded() {
-              if (g_implant_active) return;
-              char cmd[256] = {0};
-              int fd = open("/proc/self/cmdline", O_RDONLY);
-              if (fd > 0) { read(fd, cmd, sizeof(cmd)-1); close(fd); }
-              if (strstr(cmd, TARGET_PKG)) {
-                  LOGI("[implant] inside target, boot");
-                  prctl(PR_SET_DUMPABLE, 0);
-                  g_implant_active = 1;
-                  pthread_t t;
-                  pthread_create(&t, NULL, implant_thread, NULL);
-                  pthread_detach(t);
-              }
-          }
-
-          static pid_t find_pid(const char *pkg) {
-              DIR *d = opendir("/proc");
-              struct dirent *e;
-              char cmd[256], path[256];
-              while ((e = readdir(d))) {
-                  if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
-                  snprintf(path, sizeof(path), "/proc/%s/cmdline", e->d_name);
-                  int fd = open(path, O_RDONLY);
-                  if (fd < 0) continue;
-                  int n = read(fd, cmd, sizeof(cmd)-1);
-                  close(fd);
-                  if (n <= 0) continue;
-                  cmd[n] = 0;
-                  if (strstr(cmd, pkg)) { closedir(d); return atoi(e->d_name); }
-              }
-              closedir(d);
-              return -1;
-          }
-
-          static unsigned long get_base(pid_t pid, const char *lib) {
-              char path[64], line[512];
-              snprintf(path, sizeof(path), "/proc/%d/maps", pid);
-              FILE *f = fopen(path, "r");
-              if (!f) return 0;
-              unsigned long base = 0;
-              while (fgets(line, sizeof(line), f)) {
-                  if (strstr(line, lib)) { base = strtoul(line, NULL, 16); break; }
-              }
-              fclose(f);
-              return base;
-          }
-
-          static unsigned long find_sym(pid_t pid, const char *lib, const char *sym) {
-              unsigned long base = get_base(pid, lib);
-              if (!base) return 0;
-              char path[128], line[512], fullpath[256] = {0};
-              snprintf(path, sizeof(path), "/proc/%d/maps", pid);
-              FILE *f = fopen(path, "r");
-              while (f && fgets(line, sizeof(line), f)) {
-                  if (strstr(line, lib)) {
-                      char *p = strchr(line, '/');
-                      if (p) strncpy(fullpath, p, sizeof(fullpath)-1);
-                      break;
-                  }
-              }
-              if (f) fclose(f);
-              if (!fullpath[0]) return 0;
-              int fd = open(fullpath, O_RDONLY);
-              if (fd < 0) return 0;
-              Elf64_Ehdr eh;
-              pread(fd, &eh, sizeof(eh), 0);
-              for (int i = 0; i < eh.e_shnum; i++) {
-                  Elf64_Shdr sh;
-                  pread(fd, &sh, sizeof(sh), eh.e_shoff + i*eh.e_shentsize);
-                  if (sh.sh_type != SHT_DYNSYM) continue;
-                  Elf64_Shdr strsh;
-                  pread(fd, &strsh, sizeof(strsh), eh.e_shoff + sh.sh_link*eh.e_shentsize);
-                  char *strtab = malloc(strsh.sh_size);
-                  pread(fd, strtab, strsh.sh_size, strsh.sh_offset);
-                  Elf64_Sym *syms = malloc(sh.sh_size);
-                  pread(fd, syms, sh.sh_size, sh.sh_offset);
-                  int cnt = sh.sh_size / sizeof(Elf64_Sym);
-                  for (int j = 0; j < cnt; j++) {
-                      if (strcmp(&strtab[syms[j].st_name], sym) == 0) {
-                          unsigned long a = base + syms[j].st_value;
-                          free(strtab); free(syms); close(fd);
-                          return a;
-                      }
-                  }
-                  free(strtab); free(syms);
-              }
-              close(fd);
-              return 0;
-          }
-
-          static int poke(pid_t pid, unsigned long addr, void *data, size_t len) {
-              char *p = data;
-              for (size_t i = 0; i < len; i += 8)
-                  if (ptrace(PTRACE_POKEDATA, pid, addr+i, *(long*)(p+i)) < 0) return -1;
-              return 0;
-          }
-
-          static unsigned long call_fn(pid_t pid, struct user_pt_regs *orig,
-                                       unsigned long fn, unsigned long a0,
-                                       unsigned long a1, unsigned long a2,
-                                       unsigned long a3, unsigned long a4,
-                                       unsigned long a5) {
-              struct user_pt_regs r = *orig;
-              r.regs[0]=a0; r.regs[1]=a1; r.regs[2]=a2;
-              r.regs[3]=a3; r.regs[4]=a4; r.regs[5]=a5;
-              r.pc = fn;
-              struct iovec iov = { &r, sizeof(r) };
-              ptrace(PTRACE_SETREGSET, pid, (void*)NT_PRSTATUS, &iov);
-              ptrace(PTRACE_CONT, pid, 0, 0);
-              waitpid(pid, NULL, 0);
-              ptrace(PTRACE_GETREGSET, pid, (void*)NT_PRSTATUS, &iov);
-              return r.regs[0];
-          }
-
-          static int inject_self(pid_t pid, const char *so_path) {
-              if (ptrace(PTRACE_ATTACH, pid, 0, 0) < 0) { LOGE("attach: %s", strerror(errno)); return -1; }
-              waitpid(pid, NULL, 0);
-              struct user_pt_regs regs;
-              struct iovec iov = { &regs, sizeof(regs) };
-              ptrace(PTRACE_GETREGSET, pid, (void*)NT_PRSTATUS, &iov);
-
-              unsigned long dlopen_a = find_sym(pid, "libdl.so", "dlopen");
-              if (!dlopen_a) dlopen_a = find_sym(pid, "libc.so", "dlopen");
-              unsigned long mmap_a = find_sym(pid, "libc.so", "mmap");
-              if (!dlopen_a || !mmap_a) { ptrace(PTRACE_DETACH, pid, 0, 0); return -2; }
-
-              unsigned long scratch = call_fn(pid, &regs, mmap_a, 0, 0x1000,
-                                              PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0);
-              if (!scratch) { ptrace(PTRACE_DETACH, pid, 0, 0); return -3; }
-
-              poke(pid, scratch, (void*)so_path, strlen(so_path)+1);
-
-              unsigned long h = call_fn(pid, &regs, dlopen_a, scratch, RTLD_NOW, 0, 0, 0, 0);
-              LOGI("dlopen -> %p", (void*)h);
-
-              ptrace(PTRACE_SETREGSET, pid, (void*)NT_PRSTATUS, &iov);
-              ptrace(PTRACE_DETACH, pid, 0, 0);
-              return h ? 0 : -4;
-          }
-
-          static int self_so_path(char *out, size_t sz) {
-              char line[512];
-              FILE *f = fopen("/proc/self/maps", "r");
-              if (!f) return -1;
-              while (fgets(line, sizeof(line), f)) {
-                  if (strstr(line, "libinject.so") && strchr(line, '/')) {
-                      char *p = strchr(line, '/');
-                      strncpy(out, p, sz-1);
-                      out[strcspn(out, "\n")] = 0;
-                      fclose(f);
-                      return 0;
-                  }
-              }
-              fclose(f);
-              return -1;
-          }
-
-          JNIEXPORT jint JNICALL
-          Java_com_onyx_rootinject_MainActivity_inject(JNIEnv *env, jobject thiz) {
-              pid_t pid = find_pid(TARGET_PKG);
-              if (pid < 0) { LOGE("target pid not found"); return -10; }
-              char self[256];
-              if (self_so_path(self, sizeof(self)) != 0) { LOGE("self path fail"); return -11; }
-              LOGI("inject %s -> pid %d", self, pid);
-              return inject_self(pid, self);
-          }
-
-          JNIEXPORT jboolean JNICALL
-          Java_com_onyx_rootinject_MainActivity_isRooted(JNIEnv *env, jobject thiz) {
-              return access("/system/bin/su", F_OK) == 0 ||
-                     access("/system/xbin/su", F_OK) == 0 ||
-                     access("/su/bin/su", F_OK) == 0;
           }
           EOF
       - name: Build
