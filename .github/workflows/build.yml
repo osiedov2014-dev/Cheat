@@ -69,8 +69,8 @@ jobs:
                   applicationId "com.onyx.virtual"
                   minSdk 24
                   targetSdk 35
-                  versionCode 1
-                  versionName "1.0"
+                  versionCode 2
+                  versionName "1.1"
               }
           }
           EOF
@@ -91,6 +91,8 @@ jobs:
               xmlns:tools="http://schemas.android.com/tools">
               <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
               <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
                   tools:ignore="QueryAllPackagesPermission"/>
               <queries>
@@ -107,7 +109,12 @@ jobs:
                           <category android:name="android.intent.category.LAUNCHER"/>
                       </intent-filter>
                   </activity>
-                  <service android:name=".OverlayService" android:exported="false"/>
+                  <service android:name=".OverlayService"
+                      android:exported="false"
+                      android:foregroundServiceType="specialUse">
+                      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                          android:value="overlay menu for game"/>
+                  </service>
                   <service android:name=".AutoOverlayService"
                       android:exported="false"
                       android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
@@ -146,10 +153,11 @@ jobs:
                   ll.setPadding(40,40,40,40);
 
                   TextView tv = new TextView(this);
-                  tv.setText("Onyx Virtual — Автозапуск\n\n"
+                  tv.setText("Onyx Virtual v1.1\n\n"
                       + "1. Разреши «Поверх окон»\n"
-                      + "2. Включи «Спец. возможности» → Onyx Virtual\n"
-                      + "3. Запускай Standoff 2 — иконка OX появится сама.\n");
+                      + "2. Нажми «ПОКАЗАТЬ ИКОНКУ OX»\n"
+                      + "3. Запусти Standoff 2\n\n"
+                      + "Иконка OX будет висеть поверх игры.");
                   ll.addView(tv);
 
                   Button perm = new Button(this);
@@ -164,8 +172,28 @@ jobs:
                   });
                   ll.addView(perm);
 
+                  Button show = new Button(this);
+                  show.setText("ПОКАЗАТЬ ИКОНКУ OX");
+                  show.setOnClickListener(v -> {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+                          Toast.makeText(this, "Сначала разреши поверх окон", Toast.LENGTH_LONG).show();
+                          return;
+                      }
+                      startForegroundService(new Intent(this, OverlayService.class));
+                      Toast.makeText(this, "Иконка OX запущена", Toast.LENGTH_SHORT).show();
+                  });
+                  ll.addView(show);
+
+                  Button hide = new Button(this);
+                  hide.setText("СКРЫТЬ ИКОНКУ");
+                  hide.setOnClickListener(v -> {
+                      stopService(new Intent(this, OverlayService.class));
+                      Toast.makeText(this, "Скрыто", Toast.LENGTH_SHORT).show();
+                  });
+                  ll.addView(hide);
+
                   Button acc = new Button(this);
-                  acc.setText("ВКЛЮЧИТЬ СПЕЦ. ВОЗМОЖНОСТИ");
+                  acc.setText("ВКЛЮЧИТЬ АВТОЗАПУСК (СПЕЦ. ВОЗМОЖНОСТИ)");
                   acc.setOnClickListener(v -> {
                       startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
                       Toast.makeText(this, "Найди Onyx Virtual и включи", Toast.LENGTH_LONG).show();
@@ -205,6 +233,7 @@ jobs:
           import android.accessibilityservice.AccessibilityService;
           import android.accessibilityservice.AccessibilityServiceInfo;
           import android.content.Intent;
+          import android.os.Build;
           import android.view.accessibility.AccessibilityEvent;
 
           public class AutoOverlayService extends AccessibilityService {
@@ -228,7 +257,10 @@ jobs:
                   String p = pkg.toString().toLowerCase();
                   if (p.contains("standoff")) {
                       if (!overlayRunning) {
-                          startService(new Intent(this, OverlayService.class));
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                              startForegroundService(new Intent(this, OverlayService.class));
+                          else
+                              startService(new Intent(this, OverlayService.class));
                           overlayRunning = true;
                       }
                   } else {
@@ -246,11 +278,15 @@ jobs:
           cat > app/src/main/java/com/onyx/virtual/OverlayService.java << 'EOF'
           package com.onyx.virtual;
 
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
           import android.app.Service;
           import android.content.Context;
           import android.content.Intent;
           import android.graphics.Color;
           import android.graphics.PixelFormat;
+          import android.os.Build;
           import android.os.IBinder;
           import android.view.Gravity;
           import android.view.MotionEvent;
@@ -271,13 +307,30 @@ jobs:
               public static boolean espEnabled = false;
               public static boolean aimEnabled = false;
               public static int aimSpeed = 50;
+              private static final String CH_ID = "onyx";
 
               @Override public IBinder onBind(Intent i) { return null; }
 
               @Override public void onCreate() {
                   super.onCreate();
+                  startForegroundNow();
                   wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
                   if (iconView == null) addIcon();
+              }
+
+              private void startForegroundNow() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      NotificationManager nm = getSystemService(NotificationManager.class);
+                      NotificationChannel ch = new NotificationChannel(CH_ID, "Onyx",
+                          NotificationManager.IMPORTANCE_LOW);
+                      nm.createNotificationChannel(ch);
+                      Notification n = new Notification.Builder(this, CH_ID)
+                          .setContentTitle("Onyx Menu")
+                          .setContentText("Иконка OX активна")
+                          .setSmallIcon(android.R.drawable.ic_menu_compass)
+                          .build();
+                      startForeground(1, n);
+                  }
               }
 
               private void addIcon() {
@@ -388,37 +441,4 @@ jobs:
                       WindowManager.LayoutParams.WRAP_CONTENT,
                       WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                       WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                      PixelFormat.TRANSLUCENT);
-                  lp.gravity = Gravity.CENTER;
-
-                  menuView = root;
-                  wm.addView(menuView, lp);
-                  menuOpen = true;
-              }
-
-              private void closeMenu() {
-                  if (menuView != null) {
-                      wm.removeView(menuView);
-                      menuView = null;
-                  }
-                  menuOpen = false;
-              }
-
-              @Override public void onDestroy() {
-                  super.onDestroy();
-                  if (iconView != null) wm.removeView(iconView);
-                  closeMenu();
-              }
-          }
-          EOF
-      - name: Build
-        run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug
-      - name: Create Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ github.run_number }}
-          name: Onyx Virtual v${{ github.run_number }}
-          files: app/build/outputs/apk/debug/app-debug.apk
-          generate_release_notes: true
+              
