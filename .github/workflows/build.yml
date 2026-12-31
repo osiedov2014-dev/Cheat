@@ -97,8 +97,10 @@ jobs:
           import android.os.Bundle;
           import android.widget.Button;
           import android.widget.LinearLayout;
+          import android.widget.ScrollView;
           import android.widget.TextView;
           import android.widget.Toast;
+          import java.util.List;
 
           public class MainActivity extends Activity {
               @Override protected void onCreate(Bundle b) {
@@ -110,36 +112,58 @@ jobs:
                   TextView tv = new TextView(this);
                   tv.setText("Onyx Virtual Container\n\n"
                       + "Контейнер без рута.\n"
-                      + "Кнопка ниже запускает Standoff 2.\n"
-                      + "Дальше — модуль импланта через виртуальный namespace.");
+                      + "Кнопки ниже — найти пакет игры и запустить её.");
                   ll.addView(tv);
+
+                  Button list = new Button(this);
+                  list.setText("ПОКАЗАТЬ ВСЕ ПАКЕТЫ");
+                  list.setOnClickListener(v -> {
+                      PackageManager pm = getPackageManager();
+                      List<android.content.pm.PackageInfo> pkgs = pm.getInstalledPackages(0);
+                      StringBuilder sb = new StringBuilder();
+                      for (android.content.pm.PackageInfo pi : pkgs) {
+                          String name = pi.applicationInfo.loadLabel(pm).toString();
+                          sb.append(pi.packageName).append("  —  ").append(name).append("\n");
+                      }
+                      TextView out = new TextView(this);
+                      out.setText(sb.toString());
+                      out.setTextSize(12);
+                      ScrollView sv = new ScrollView(this);
+                      sv.addView(out);
+                      ll.removeAllViews();
+                      ll.addView(sv);
+                      Button back = new Button(this);
+                      back.setText("НАЗАД");
+                      back.setOnClickListener(v2 -> recreate());
+                      ll.addView(back);
+                      setContentView(ll);
+                  });
+                  ll.addView(list);
 
                   Button launch = new Button(this);
                   launch.setText("ЗАПУСТИТЬ STANDOFF 2");
                   launch.setOnClickListener(v -> {
-                      Intent i = getPackageManager().getLaunchIntentForPackage("com.axlebolt.standoff2");
+                      PackageManager pm = getPackageManager();
+                      List<android.content.pm.PackageInfo> pkgs = pm.getInstalledPackages(0);
+                      String target = null;
+                      for (android.content.pm.PackageInfo pi : pkgs) {
+                          String name = pi.applicationInfo.loadLabel(pm).toString();
+                          if (name.toLowerCase().contains("standoff")) {
+                              target = pi.packageName;
+                              break;
+                          }
+                      }
+                      if (target == null) {
+                          Toast.makeText(this, "Standoff не найден", Toast.LENGTH_LONG).show();
+                          return;
+                      }
+                      Intent i = pm.getLaunchIntentForPackage(target);
                       if (i != null) {
                           startActivity(i);
-                          Toast.makeText(this, "Запускаю игру", Toast.LENGTH_SHORT).show();
-                      } else {
-                          Toast.makeText(this, "Standoff 2 не установлен", Toast.LENGTH_LONG).show();
+                          Toast.makeText(this, "Запускаю " + target, Toast.LENGTH_SHORT).show();
                       }
                   });
                   ll.addView(launch);
-
-                  Button check = new Button(this);
-                  check.setText("ПРОВЕРИТЬ ПАКЕТЫ");
-                  check.setOnClickListener(v -> {
-                      String[] pkgs = {"com.axlebolt.standoff2", "com.axlebolt.standoff2.gp"};
-                      StringBuilder sb = new StringBuilder();
-                      PackageManager pm = getPackageManager();
-                      for (String p : pkgs) {
-                          try { pm.getPackageInfo(p, 0); sb.append(p).append(": OK\n"); }
-                          catch (Exception e) { sb.append(p).append(": нет\n"); }
-                      }
-                      Toast.makeText(this, sb.toString(), Toast.LENGTH_LONG).show();
-                  });
-                  ll.addView(check);
 
                   setContentView(ll);
               }
