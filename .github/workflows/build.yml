@@ -18,7 +18,7 @@ jobs:
       - name: Create project files
         run: |
           mkdir -p app/src/main/java/com/onyx/virtual
-          mkdir -p app/src/main/res/values
+          mkdir -p app/src/main/res/xml
           mkdir -p gradle/wrapper
 
           cat > settings.gradle << 'EOF'
@@ -73,6 +73,16 @@ jobs:
           }
           EOF
 
+          cat > app/src/main/res/xml/accessibility_service_config.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:accessibilityFlags="flagDefault"
+              android:canRetrieveWindowContent="false"
+              android:notificationTimeout="100"/>
+          EOF
+
           cat > app/src/main/AndroidManifest.xml << 'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
@@ -96,6 +106,15 @@ jobs:
                       </intent-filter>
                   </activity>
                   <service android:name=".OverlayService" android:exported="false"/>
+                  <service android:name=".AutoOverlayService"
+                      android:exported="false"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService"/>
+                      </intent-filter>
+                      <meta-data android:name="android.accessibilityservice"
+                          android:resource="@xml/accessibility_service_config"/>
+                  </service>
               </application>
           </manifest>
           EOF
@@ -113,7 +132,6 @@ jobs:
           import android.provider.Settings;
           import android.widget.Button;
           import android.widget.LinearLayout;
-          import android.widget.ScrollView;
           import android.widget.TextView;
           import android.widget.Toast;
           import java.util.List;
@@ -126,47 +144,32 @@ jobs:
                   ll.setPadding(40,40,40,40);
 
                   TextView tv = new TextView(this);
-                  tv.setText("Onyx Virtual\n\n"
-                      + "1. Разреши показ поверх других окон\n"
-                      + "2. Запусти сервис иконки\n"
-                      + "3. Открой Standoff 2 — иконка будет поверх\n"
-                      + "4. Нажми иконку — откроется меню настроек");
+                  tv.setText("Onyx Virtual — Автозапуск\n\n"
+                      + "1. Разреши «Поверх окон»\n"
+                      + "2. Включи «Спец. возможности» → Onyx Virtual\n"
+                      + "3. Всё. Запускай Standoff 2 — иконка OX появится сама.\n\n"
+                      + "Больше никаких кнопок жать не надо.");
                   ll.addView(tv);
 
                   Button perm = new Button(this);
                   perm.setText("РАЗРЕШИТЬ ПОВЕРХ ОКОН");
                   perm.setOnClickListener(v -> {
-                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                          if (!Settings.canDrawOverlays(this)) {
-                              Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                  Uri.parse("package:" + getPackageName()));
-                              startActivity(i);
-                          } else {
-                              Toast.makeText(this, "Уже разрешено", Toast.LENGTH_SHORT).show();
-                          }
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+                          startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                              Uri.parse("package:" + getPackageName())));
+                      } else {
+                          Toast.makeText(this, "Уже разрешено", Toast.LENGTH_SHORT).show();
                       }
                   });
                   ll.addView(perm);
 
-                  Button start = new Button(this);
-                  start.setText("ЗАПУСТИТЬ ИКОНКУ МЕНЮ");
-                  start.setOnClickListener(v -> {
-                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
-                          Toast.makeText(this, "Сначала разреши поверх окон", Toast.LENGTH_LONG).show();
-                          return;
-                      }
-                      startService(new Intent(this, OverlayService.class));
-                      Toast.makeText(this, "Иконка запущена", Toast.LENGTH_SHORT).show();
+                  Button acc = new Button(this);
+                  acc.setText("ВКЛЮЧИТЬ СПЕЦ. ВОЗМОЖНОСТИ");
+                  acc.setOnClickListener(v -> {
+                      startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                      Toast.makeText(this, "Найди Onyx Virtual и включи", Toast.LENGTH_LONG).show();
                   });
-                  ll.addView(start);
-
-                  Button stop = new Button(this);
-                  stop.setText("ОСТАНОВИТЬ ИКОНКУ");
-                  stop.setOnClickListener(v -> {
-                      stopService(new Intent(this, OverlayService.class));
-                      Toast.makeText(this, "Остановлено", Toast.LENGTH_SHORT).show();
-                  });
-                  ll.addView(stop);
+                  ll.addView(acc);
 
                   Button launch = new Button(this);
                   launch.setText("ЗАПУСТИТЬ STANDOFF 2");
@@ -190,33 +193,52 @@ jobs:
                   });
                   ll.addView(launch);
 
-                  Button list = new Button(this);
-                  list.setText("ПОКАЗАТЬ ВСЕ ПАКЕТЫ");
-                  list.setOnClickListener(v -> {
-                      PackageManager pm = getPackageManager();
-                      List<PackageInfo> pkgs = pm.getInstalledPackages(0);
-                      StringBuilder sb = new StringBuilder();
-                      for (PackageInfo pi : pkgs) {
-                          String name = pi.applicationInfo.loadLabel(pm).toString();
-                          sb.append(pi.packageName).append("  —  ").append(name).append("\n");
-                      }
-                      TextView out = new TextView(this);
-                      out.setText(sb.toString());
-                      out.setTextSize(12);
-                      ScrollView sv = new ScrollView(this);
-                      sv.addView(out);
-                      ll.removeAllViews();
-                      ll.addView(sv);
-                      Button back = new Button(this);
-                      back.setText("НАЗАД");
-                      back.setOnClickListener(v2 -> recreate());
-                      ll.addView(back);
-                      setContentView(ll);
-                  });
-                  ll.addView(list);
-
                   setContentView(ll);
               }
+          }
+          EOF
+
+          cat > app/src/main/java/com/onyx/virtual/AutoOverlayService.java << 'EOF'
+          package com.onyx.virtual;
+
+          import android.accessibilityservice.AccessibilityService;
+          import android.accessibilityservice.AccessibilityServiceInfo;
+          import android.content.Intent;
+          import android.view.accessibility.AccessibilityEvent;
+
+          public class AutoOverlayService extends AccessibilityService {
+              private boolean overlayRunning = false;
+
+              @Override public void onServiceConnected() {
+                  super.onServiceConnected();
+                  AccessibilityServiceInfo info = getServiceInfo();
+                  if (info != null) {
+                      info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
+                      info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC;
+                      info.notificationTimeout = 100;
+                      setServiceInfo(info);
+                  }
+              }
+
+              @Override public void onAccessibilityEvent(AccessibilityEvent event) {
+                  if (event == null || event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
+                  CharSequence pkg = event.getPackageName();
+                  if (pkg == null) return;
+                  String p = pkg.toString().toLowerCase();
+                  if (p.contains("standoff")) {
+                      if (!overlayRunning) {
+                          startService(new Intent(this, OverlayService.class));
+                          overlayRunning = true;
+                      }
+                  } else {
+                      if (overlayRunning) {
+                          stopService(new Intent(this, OverlayService.class));
+                          overlayRunning = false;
+                      }
+                  }
+              }
+
+              @Override public void onInterrupt() {}
           }
           EOF
 
@@ -254,7 +276,7 @@ jobs:
               @Override public void onCreate() {
                   super.onCreate();
                   wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
-                  addIcon();
+                  if (iconView == null) addIcon();
               }
 
               private void addIcon() {
